@@ -37,7 +37,7 @@
     tab: 'tasks', data: null, loading: false, error: null, loadedAt: 0,
     fAssignee: 'all', fStatus: 'open', box: 'inbox',
     openTask: null, openMail: null,
-    notes: {}, apprErr: {}, apprBusy: null
+    notes: {}, apprErr: {}, apprBusy: null, flash: null
   };
 
   // ---------- 작은 도구 ----------
@@ -174,6 +174,39 @@
       h('div', { class: 'form-actions' },
         h('button', { class: 'btn', type: 'button', text: '다시 확인', onclick: function () { enter(S.user); } }),
         h('button', { class: 'btn primary', type: 'button', text: '로그아웃', onclick: leave })));
+  }
+
+  function pwMsg(e) {
+    const t = (e && e.message) || '';
+    if (/different from the old/i.test(t)) return '이전과 다른 비밀번호를 입력해 주세요.';
+    if (/at least|too short|weak/i.test(t)) return '비밀번호가 너무 짧거나 단순합니다.';
+    if (/reauth/i.test(t)) return '보안 설정 때문에 로그아웃한 뒤 다시 로그인하고 시도해 주세요.';
+    return msg(e);
+  }
+  function passwordForm() {
+    const p1 = h('input', { type: 'password', autocomplete: 'new-password' });
+    const p2 = h('input', { type: 'password', autocomplete: 'new-password' });
+    const err = h('p', { class: 'err', role: 'alert' });
+    const btn = h('button', { class: 'btn primary', type: 'submit', text: '바꾸기' });
+    openSheet('비밀번호 변경', h('form', {
+      novalidate: true,
+      onsubmit: function (ev) {
+        ev.preventDefault();
+        if (p1.value.length < 8) { err.textContent = '8자 이상으로 정해 주세요.'; return; }
+        if (p1.value !== p2.value) { err.textContent = '두 칸의 비밀번호가 서로 다릅니다.'; return; }
+        btn.disabled = true; err.textContent = '';
+        sb.auth.updateUser({ password: p1.value, data: { temp_password: false } }).then(function (r) {
+          btn.disabled = false;
+          if (r.error) { err.textContent = pwMsg(r.error); return; }
+          if (r.data && r.data.user) S.user = r.data.user;
+          closeSheet(); S.flash = '비밀번호를 바꿨습니다. 다음 로그인부터 새 비밀번호를 쓰세요.'; render();
+        }).catch(function (e) { btn.disabled = false; err.textContent = msg(e); });
+      }
+    },
+      h('p', { class: 'muted small', text: '8자 이상으로 정해 주세요. 바꾼 비밀번호는 본인만 알게 됩니다.' }),
+      field('새 비밀번호', p1), field('새 비밀번호 확인', p2),
+      h('div', { class: 'form-actions' }, btn), err));
+    p1.focus();
   }
 
   // ---------- 데이터 ----------
@@ -468,7 +501,7 @@
     const unread = d ? d.mailbox.filter(function (m) { return m.recipient === S.role && !m.read_at; }).length : 0;
     const pending = d ? d.approvals.filter(function (a) { return a.status === 'pending'; }).length : 0;
     function tab(id, label, n) {
-      return h('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': S.tab === id ? 'true' : 'false', onclick: function () { S.tab = id; render(); } },
+      return h('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': S.tab === id ? 'true' : 'false', onclick: function () { S.tab = id; S.flash = null; render(); } },
         label, n ? h('span', { class: 'badge', text: String(n) }) : null);
     }
     const top = h('header', { class: 'top' },
@@ -490,7 +523,17 @@
     } else {
       body = S.tab === 'tasks' ? viewTasks(d) : S.tab === 'mail' ? viewMail(d) : viewApprovals(d);
     }
-    return [top, h('main', null, body)];
+    const temp = S.user && S.user.user_metadata && S.user.user_metadata.temp_password === true;
+    const bars = [
+      temp ? h('div', { class: 'section' }, h('div', { class: 'notice warnbar' },
+        h('div', { text: '임시 비밀번호로 로그인했습니다. 본인만 아는 비밀번호로 바꿔 주세요.' }),
+        h('p', null, h('button', { class: 'btn small primary', type: 'button', text: '지금 바꾸기', onclick: passwordForm })))) : null,
+      S.flash ? h('div', { class: 'section' }, h('div', { class: 'notice okbar', role: 'status', text: S.flash })) : null
+    ];
+    const foot = h('footer', { class: 'footer' },
+      S.user && S.user.email ? S.user.email + ' · ' : '',
+      h('button', { class: 'linkbtn', type: 'button', text: '비밀번호 변경', onclick: passwordForm }));
+    return [top, h('main', null, bars, body), foot];
   }
   function render() {
     const view = S.phase === 'login' ? viewLogin()
